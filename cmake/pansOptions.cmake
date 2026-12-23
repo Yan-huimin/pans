@@ -4,7 +4,7 @@ target_compile_options(pans_options INTERFACE
     $<$<OR:$<CXX_COMPILER_ID:GNU>, $<CXX_COMPILER_ID:Clang>>:
         # GCC / Clang 通用选项
         -Wall
-        -Wextra                 # 额外警告（比-Wall更严格）
+        -Wextra                 # 额外警告（比-Wall更严格)
         -Wpedantic              # 严格遵循标准
         -fno-strict-aliasing    # 关闭严格别名规则（不同类型的指针可以相互赋值）
     >

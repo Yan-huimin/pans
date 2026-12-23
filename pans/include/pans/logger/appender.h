@@ -31,7 +31,11 @@ public:
 private:
     explicit Appender(std::unique_ptr<Impl> impl) noexcept;
     std::unique_ptr<Impl> m_impl;
-    friend class detail::AppenderAccess;
+
+    // 友元函数：友元函数是非成员函数，但被授予访问某个类私有成员的权限。
+    // 友元类：友元类是指整个类被授予访问另一个类私有成员的权限。友元类的所有成员函数都能访问。
+    
+    friend class detail::AppenderAccess; // 这表示：授予 AppenderAccess 访问 Appender 私有成员的权限。
 };
 
 using AppenderPtr = std::shared_ptr<Appender>;

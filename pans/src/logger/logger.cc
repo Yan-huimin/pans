@@ -3,11 +3,16 @@
 #include "logger/logger_impl.h"
 
 #include <algorithm>
+#include <atomic>
+#include <cstddef>
 #include <cstdio>
 #include <iostream>
 #include <memory>
 #include <mutex>
+#include <shared_mutex>
 #include <stdexcept>
+#include <string>
+#include <string_view>
 #include <unordered_map>
 #include <utility>
 
@@ -15,10 +20,11 @@
 #include "logger/appender_impl.h"
 #include "logger/buffer.h"
 #include "pans/logger/appender.h"
+#include "pans/logger/log_level.h"
 
 namespace pans{
 
-constexpr std::string_view DEFAULT_LOG_NAME = "%d{%Y-%m-%d %H:%M:%S}.%u%Tthread-%t%Tfiber=%F%T[%p]%T%f:%l%T%m%n";
+constexpr std::string_view DEFAULT_LOG_NAME = "%d{%Y-%m-%d %H:%M:%S}.%u%Tthread=%t%Tfiber=%F%T[%p]%T%f:%l%T%m%n";
 
 Logger::Logger(std::string name) 
     : m_impl(std::make_unique<Impl>(std::move(name)))
@@ -109,6 +115,194 @@ bool Logger::Impl::shouldLog(LogLevel::Level level) const noexcept
         }
     }
     return m_root != nullptr && m_root->shouldLog(level);
+}
+
+void Logger::Impl::submit(const detail::LogRecordView& record) noexcept
+{
+    if(static_cast<u8>(record.m_level) < static_cast<u8>(getLevel()))
+    {
+        return ;
+    }
+
+    std::shared_lock<std::shared_mutex> lock(m_mutex);
+    // 如果当前的日志输出器是空的，那么就使用根日志器进行输出，如果根日志器也为空，那么就需要返回
+    if(m_appenders.empty())
+    {
+        lock.unlock();
+        if(m_root != nullptr)
+        {
+            m_root->m_impl->submit(record);
+        }
+        return ;
+    }
+    // 格式化时，输出缓冲区可能需要扩容，内存分配失败会抛出异常。
+    // 在这里捕获异常，避免它逃出 noexcept 函数并触发 std::terminate()。
+    try
+    {
+        detail::FormattedRecordBuffer formatted_record;
+        m_formatter->format(record, formatted_record);
+        for(const AppenderPtr& appender : m_appenders)
+        {
+            detail::AppenderAccess::Append(appender, record.m_level, formatted_record.view());
+        }
+    }
+    catch(...)
+    {
+        constexpr std::string_view message = "pans logger: record formatting failed.";
+        std::fwrite(message.data(), 1, message.size(), stderr);
+    }
+}
+
+void Logger::Impl::setLevel(LogLevel::Level level) noexcept
+{
+    // release 先准备数据，再发布
+    m_level.store(level, std::memory_order_release);
+}
+
+LogLevel::Level Logger::Impl::getLevel() const noexcept
+{
+    // acquire 先确认发布，再读数据
+    return m_level.load(std::memory_order_acquire);
+}
+
+std::string_view Logger::Impl::getName() const noexcept
+{
+    return m_name;
+}
+
+void Logger::Impl::setFormatter(std::shared_ptr<const detail::Formatter> formatter)
+{
+    ASSERT_RETNONE2(formatter != nullptr, "logger cannot be null");
+    std::unique_lock<std::shared_mutex> lock(m_mutex);
+    m_formatter = std::move(formatter);
+}
+
+std::shared_ptr<const detail::Formatter> Logger::Impl::getFormatter() const noexcept
+{
+    std::shared_lock<std::shared_mutex> lock(m_mutex);
+    return m_formatter;
+}
+
+void Logger::Impl::addAppender(AppenderPtr appender)
+{
+    ASSERT_RETNONE2(appender != nullptr, "logger appender cannot be null");
+    std::unique_lock<std::shared_mutex> lock(m_mutex);
+    m_appenders.push_back(appender);
+}
+
+void Logger::Impl::removeAppender(const AppenderPtr &appender)
+{
+    std::unique_lock<std::shared_mutex> lock(m_mutex);
+    std::erase(m_appenders, appender);
+}
+
+void Logger::Impl::clearAppenders()
+{
+    std::unique_lock<std::shared_mutex> lock(m_mutex);
+    m_appenders.clear();
+}
+
+void Logger::Impl::flush()
+{
+    std::shared_lock<std::shared_mutex> lock(m_mutex);
+    if(m_appenders.empty())
+    {
+        lock.unlock();
+        if(m_root != nullptr)
+        {
+            m_root->flush();
+        }
+        return;
+    }
+    for(const AppenderPtr& appender : m_appenders)
+    {
+        appender->flush();
+    }
+}
+
+void Logger::Impl::sync()
+{
+    std::shared_lock<std::shared_mutex> lock(m_mutex);
+    if(m_appenders.empty())
+    {
+        lock.unlock();
+        if(m_root != nullptr)
+        {
+            m_root->sync();
+        }
+        return;
+    }
+    for(const AppenderPtr& appender : m_appenders)
+    {
+        appender->sync();
+    }
+}
+
+void Logger::Impl::setRoot(LoggerPtr root) noexcept
+{
+    m_root = root;
+}
+
+void detail::LoggerAccess::Submit(Logger &logger, const LogRecordView &record) noexcept
+{
+    logger.m_impl->submit(record);
+}
+
+void detail::LoggerAccess::SetRoot(Logger &logger, LoggerPtr root) noexcept
+{
+    logger.m_impl->setRoot(root);
+}
+
+class LoggerManager final
+{
+public:
+    LoggerManager()
+        : m_root(std::make_shared<Logger>("root"))
+    {
+        m_root->addAppender(MakeStdoutAppender());
+        m_loggers.emplace("root", m_root);
+    }
+    
+    [[nodiscard]] LoggerPtr getRoot() const noexcept
+    {
+        return m_root;
+    }
+
+    [[nodiscard]] LoggerPtr getLogger(std::string_view name)
+    {
+        ASSERT_RETVAL2(!name.empty(), NULL, "logger name cannot be empty");
+        std::lock_guard<std::mutex> lock(m_mutex);
+        const auto it = m_loggers.find(std::string(name));
+        if(it != m_loggers.end())
+        {
+            return it->second;
+        }
+        auto logger = std::make_shared<Logger>(std::string(name));
+        detail::LoggerAccess::SetRoot(*logger, m_root);
+        m_loggers.emplace(logger->getName(), logger);
+        return logger;
+    }
+
+private:
+    mutable std::mutex m_mutex;
+    std::unordered_map<std::string, LoggerPtr> m_loggers;
+    LoggerPtr m_root;
+};
+
+LoggerManager& GetLoggerManager()
+{
+    static LoggerManager mgr;
+    return mgr;
+}
+
+LoggerPtr GetRootLogger()
+{
+    return GetLoggerManager().getRoot();
+}
+
+LoggerPtr GetLogger(std::string_view name)
+{
+    return GetLoggerManager().getLogger(name);
 }
 
 }

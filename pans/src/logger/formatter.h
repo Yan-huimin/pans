@@ -33,13 +33,15 @@ public:
     [[nodiscard]] const std::string& getPattern() const noexcept { return m_pattern; }
 
 private:
+    // 解析格式串
     int parse();
 
+    // 添加items
     void addLiteral(std::string& literal);
 
 private:
-    std::string m_pattern = "";
-    std::vector<std::unique_ptr<FormatItem>> m_items;
+    std::string m_pattern = ""; // 保存原始格式串，例如 "[%p] %m%n"
+    std::vector<std::unique_ptr<FormatItem>> m_items; // 保存解析后的格式项，按输出顺序排列
 };
 
 

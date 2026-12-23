@@ -22,10 +22,10 @@ public:
     explicit Logger(std::string name = "root");
     ~Logger();
 
-    Logger(const Logger&) = delete;
-    Logger& operator=(const Logger&) = delete;
-    Logger(Logger&&) = delete;
-    Logger& operator=(Logger&&) = delete;
+    Logger(const Logger&) = delete; // 拷贝构造函数
+    Logger& operator=(const Logger&) = delete; // 拷贝赋值运算符 
+    Logger(Logger&&) = delete;  // 移动构造函数
+    Logger& operator=(Logger&&) = delete; // 移动赋值运算符重载
 
     [[nodiscard]] bool shouldLog(LogLevel::Level level) const noexcept;
 

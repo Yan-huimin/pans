@@ -40,7 +40,7 @@ public:
 
     ~Spinlock() noexcept
     {
-        // 典型的RALL风格
+        // 典型的RAII风格
         // 将资源的生命周期与对象的生命周期绑定，在构造函数中获取资源，在析构函数中释放资源。
         pthread_spin_destroy(&m_mutex);
     }

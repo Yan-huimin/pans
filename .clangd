@@ -4,3 +4,4 @@ Diagnostics:
   UnusedIncludes: None
   Suppress:
     - "unused-includes"
+    - "unused-function"

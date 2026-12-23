@@ -73,18 +73,20 @@ LogLevel::Level Appender::Impl::getLevel() const noexcept
     return m_level.load(std::memory_order_acquire);
 }
 
+// 把程序中的输出缓冲提交给操作系统。
 void Appender::Impl::flush()
 {
     std::lock_guard<std::mutex> lock(m_mutex);
     flushUnlocked();
 }
 
+// 对文件而言，请求操作系统把数据同步到持久存储。
 void Appender::Impl::sync()
 {
     std::lock_guard<std::mutex> lock(m_mutex);
     syncUnlocked();
 }
-
+ 
 class StdoutAppenderImpl final : public Appender::Impl
 {
 protected:

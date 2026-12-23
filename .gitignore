@@ -2,3 +2,4 @@ build/
 .cache/
 bin/
 /.vscode/
+/third_party/output/
